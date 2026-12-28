@@ -698,7 +698,7 @@ fn group_cells(sum: &Summary, bar: Option<usize>) -> Vec<Cell<'static>> {
         status.green()
     } else if sum.running > 0 {
         status.cyan()
-    } else if sum.failed > 0 {
+    } else if sum.done + sum.failed == sum.total {
         status.red()
     } else {
         status.yellow()

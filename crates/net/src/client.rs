@@ -509,6 +509,9 @@ pub(crate) enum Internal {
     AskQueuePlaces {
         only: Option<DownloadId>,
     },
+    RequeueNext {
+        username: String,
+    },
     SetDownloadDir(PathBuf),
     SetListenPort(u16),
     SetUpnp(bool),
@@ -707,6 +710,7 @@ impl Actor {
                 } => self.start_download(id, username, filename).await,
                 Internal::CancelDownload { id } => self.cancel_download(id),
                 Internal::AskQueuePlaces { only } => self.ask_queue_places(only).await,
+                Internal::RequeueNext { username } => self.requeue_next(&username).await,
                 Internal::SetDownloadDir(dir) => self.download_dir = dir,
                 Internal::SetListenPort(port) => self.set_listen_port(port).await,
                 Internal::SetUpnp(enabled) => self.set_upnp(enabled),

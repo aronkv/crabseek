@@ -50,6 +50,15 @@ pub(super) struct Download {
     /// Set once the peer sends `TransferRequest`.
     transfer: Option<(u32, u64)>,
     task: Option<AbortHandle>,
+    /// The uploader refused it because we have too much in its queue.
+    over_limit: bool,
+}
+
+/// Refusals that pass once some of our other files leave the queue.
+fn is_queue_limit(reason: &str) -> bool {
+    ["Too many files", "Too many megabytes", "User limit of"]
+        .iter()
+        .any(|limit| reason.starts_with(limit))
 }
 
 impl Download {
@@ -74,6 +83,7 @@ impl Actor {
                 state: DownloadState::Queued { place: None },
                 transfer: None,
                 task: None,
+                over_limit: false,
             },
         );
         self.emit_download(id);
@@ -90,17 +100,44 @@ impl Actor {
 
     /// Asks the uploaders again for our place in their queues, for `only`
     /// or for every waiting download. The place changes as their queue
-    /// moves, and they tell it only when asked.
+    /// moves, and they tell it only when asked. Refused files are
+    /// queued again first.
     pub(super) async fn ask_queue_places(&mut self, only: Option<DownloadId>) {
         let asks: Vec<_> = self
             .downloads
             .iter()
             .filter(|(id, d)| only.is_none_or(|only| only == **id) && d.is_waiting())
-            .map(|(_, d)| (d.username.clone(), d.filename.clone()))
+            .map(|(id, d)| (*id, d.username.clone(), d.filename.clone()))
             .collect();
-        for (username, filename) in asks {
+        for (id, username, filename) in asks {
+            self.requeue(id).await;
             self.send_peer(username, PeerMsg::PlaceInQueueRequest { filename })
                 .await;
+        }
+    }
+
+    /// Queues a refused download again; does nothing for others.
+    async fn requeue(&mut self, id: DownloadId) {
+        if let Some(d) = self.downloads.get_mut(&id)
+            && std::mem::take(&mut d.over_limit)
+        {
+            let (username, filename) = (d.username.clone(), d.filename.clone());
+            self.send_peer(username, PeerMsg::QueueUpload { filename })
+                .await;
+        }
+    }
+
+    /// A download from `username` ended, which leaves room in its queue for
+    /// the next refused one.
+    pub(super) async fn requeue_next(&mut self, username: &str) {
+        let next = self
+            .downloads
+            .iter()
+            .filter(|(_, d)| d.username == username && d.over_limit)
+            .map(|(id, _)| *id)
+            .min();
+        if let Some(id) = next {
+            self.requeue(id).await;
         }
     }
 
@@ -138,8 +175,10 @@ impl Actor {
         if let Some(d) = self.downloads.get_mut(&id) {
             d.state = state;
             self.emit_download(id);
-            if finished {
-                self.downloads.remove(&id);
+            if finished && let Some(d) = self.downloads.remove(&id) {
+                let _ = self.internal.send(Internal::RequeueNext {
+                    username: d.username,
+                });
             }
         }
     }
@@ -202,7 +241,14 @@ impl Actor {
                 if let Some(id) = self.find_download(username, &filename)
                     && self.downloads[&id].task.is_none()
                 {
-                    self.set_state(id, DownloadState::Failed { reason });
+                    if is_queue_limit(&reason) {
+                        let d = self.downloads.get_mut(&id).unwrap();
+                        d.over_limit = true;
+                        d.transfer = None;
+                        self.set_state(id, DownloadState::Queued { place: None });
+                    } else {
+                        self.set_state(id, DownloadState::Failed { reason });
+                    }
                 }
             }
             PeerMsg::UploadFailed { filename } => {

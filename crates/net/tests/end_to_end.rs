@@ -1145,3 +1145,77 @@ async fn queue_place_is_asked_again() {
     assert!(reason.starts_with("could not reach user"), "{reason}");
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// An uploader that limits how much one user may queue refuses the rest.
+/// Those files wait and are queued again as earlier ones end.
+#[tokio::test]
+async fn refused_for_queue_limit_is_queued_again() {
+    let root = temp_dir("limit");
+    let (one, two) = ("Music\\Album\\01.flac", "Music\\Album\\02.flac");
+    let server = fake_server(&[]).await;
+    let (listener, _carol) = bare_user(&server, "carol").await;
+    let (bob, mut bob_events) = start(&server, "bob", &root.join("b"), vec![]).await;
+    let first = bob.download("carol", one).unwrap();
+    let second = bob.download("carol", two).unwrap();
+
+    let (mut stream, _) = listener.accept().await.unwrap();
+    connect::read_init(&mut stream).await.unwrap();
+    let queued = async |stream: &mut TcpStream, name: &str| {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let PeerMsg::QueueUpload { filename } = read_peer_msg(stream).await {
+                    assert_eq!(filename, name);
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("not queued");
+    };
+    let deny = async |stream: &mut TcpStream, name: &str, reason: &str| {
+        let mut out = BytesMut::new();
+        PeerMsg::UploadDenied {
+            filename: name.to_owned(),
+            reason: reason.to_owned(),
+        }
+        .encode(&mut out);
+        stream.write_all(&out).await.unwrap();
+    };
+    let failed = async |events: &mut mpsc::UnboundedReceiver<Event>| {
+        wait_for(events, |e| match e {
+            Event::Download {
+                id,
+                state: DownloadState::Failed { reason },
+                ..
+            } => Some((id, reason)),
+            _ => None,
+        })
+        .await
+    };
+    queued(&mut stream, one).await;
+    queued(&mut stream, two).await;
+    deny(&mut stream, two, "Too many files").await;
+
+    // The first one ends, for whatever reason, and the second gets its turn.
+    deny(&mut stream, one, "File not shared.").await;
+    assert_eq!(
+        failed(&mut bob_events).await,
+        (first, "File not shared.".to_owned())
+    );
+    queued(&mut stream, two).await;
+
+    // Refused again with nothing else left: the regular ask queues it.
+    deny(&mut stream, two, "Too many megabytes").await;
+    wait_for(&mut bob_events, |e| match e {
+        Event::Download {
+            id,
+            state: DownloadState::Queued { place: None },
+            ..
+        } if id == second => Some(()),
+        _ => None,
+    })
+    .await;
+    bob.ask_queue_place(second).unwrap();
+    queued(&mut stream, two).await;
+    std::fs::remove_dir_all(root).unwrap();
+}
