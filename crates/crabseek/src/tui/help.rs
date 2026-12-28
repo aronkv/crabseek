@@ -3,7 +3,7 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
-use ratatui::style::{Style, Stylize};
+use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 
@@ -249,7 +249,7 @@ fn key_lines(keys: &[(&str, &str)]) -> Vec<Line<'static>> {
     keys.iter()
         .map(|(k, what)| {
             Line::from(vec![
-                Span::raw(format!("  {k:<width$}  ")).cyan(),
+                Span::raw(format!("  {k:<width$}  ")),
                 Span::raw((*what).to_owned()),
             ])
         })
@@ -293,8 +293,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         text.scroll((app.help_scroll, 0)).block(
             Block::bordered()
                 .title(format!(" Help – {} ", page.title).bold())
-                .title_bottom(Line::from(hint).dark_gray())
-                .border_style(Style::new().cyan())
+                .title_bottom(Line::from(hint))
                 .padding(ratatui::widgets::Padding::horizontal(1)),
         ),
         area,

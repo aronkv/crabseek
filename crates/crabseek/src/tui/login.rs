@@ -164,8 +164,7 @@ pub fn render(frame: &mut Frame, form: &LoginForm, config_path: &str) {
     frame.render_widget(Clear, area);
     let block = Block::bordered()
         .title(" crabseek ".bold())
-        .title_bottom(Line::from(" Tab switch field · Enter log in · Esc quit ").dark_gray())
-        .border_style(Style::new().cyan());
+        .title_bottom(Line::from(" Tab switch field · Enter log in · Esc quit "));
     let inner = block.inner(area).inner(ratatui::layout::Margin::new(2, 1));
     frame.render_widget(block, area);
 
@@ -201,12 +200,12 @@ pub fn render(frame: &mut Frame, form: &LoginForm, config_path: &str) {
             Style::new().on_dark_gray()
         }
     };
-    frame.render_widget(Paragraph::new("Username").dark_gray(), user_label);
+    frame.render_widget(Paragraph::new("Username"), user_label);
     frame.render_widget(
         Paragraph::new(format!(" {}", form.username.text())).style(field_style(Field::Username)),
         user_box,
     );
-    frame.render_widget(Paragraph::new("Password").dark_gray(), pass_label);
+    frame.render_widget(Paragraph::new("Password"), pass_label);
     let masked = "•".repeat(form.password.text().chars().count());
     frame.render_widget(
         Paragraph::new(format!(" {masked}")).style(field_style(Field::Password)),
@@ -219,15 +218,14 @@ pub fn render(frame: &mut Frame, form: &LoginForm, config_path: &str) {
              on first login, so type it carefully. Saved to {config_path} \
              (readable only by you)."
         ))
-        .dark_gray()
         .wrap(Wrap { trim: true }),
         hint,
     );
 
     let status_line = if form.busy {
-        Line::from(format!("Connecting as {}...", form.username.text())).yellow()
+        Line::from(format!("Connecting as {}...", form.username.text()))
     } else if let Some(error) = &form.error {
-        Line::from(error.as_str()).red()
+        Line::from(error.as_str()).bold()
     } else {
         Line::default()
     };
@@ -258,13 +256,12 @@ pub fn render_splash(frame: &mut Frame, username: &str, error: Option<&str>) {
     };
     let block = Block::bordered()
         .title(" crabseek ".bold())
-        .title_bottom(Line::from(hint).dark_gray())
-        .border_style(Style::new().cyan());
+        .title_bottom(Line::from(hint));
     let inner = block.inner(area).inner(ratatui::layout::Margin::new(2, 1));
     frame.render_widget(block, area);
     let text = match error {
-        None => Line::from(format!("Connecting as {username}...")).yellow(),
-        Some(e) => Line::from(e).red(),
+        None => Line::from(format!("Connecting as {username}...")),
+        Some(e) => Line::from(e).bold(),
     };
     frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), inner);
 }

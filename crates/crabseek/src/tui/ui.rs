@@ -23,8 +23,8 @@ use crate::config::{self, display_path};
 use crate::search::{human_size, quality};
 use unicode_width::UnicodeWidthStr;
 
-/// The cursor row: one even bar. Setting the foreground too keeps cells
-/// with their own colours (green, cyan, dark gray) readable on it.
+/// The cursor row: one even bar. Setting the foreground too keeps dark
+/// gray cells readable on it.
 const SELECTED: Style = Style::new()
     .fg(Color::White)
     .bg(Color::DarkGray)
@@ -55,23 +55,21 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         Tab::Chat => render_chat(frame, app, body),
     }
     frame.render_widget(
-        Paragraph::new(app.status.as_str()).fg(
-            if app.status_error.as_deref() == Some(app.status.as_str()) {
-                Color::Red
-            } else {
-                Color::Yellow
-            },
-        ),
+        if app.status_error.as_deref() == Some(app.status.as_str()) {
+            Paragraph::new(app.status.as_str()).bold()
+        } else {
+            Paragraph::new(app.status.as_str())
+        },
         status,
     );
-    let mut help_spans = vec![Span::raw(" ? help ·").cyan()];
+    let mut help_spans = vec![Span::raw(" ? help ·")];
     let line = if app.background {
         help_line(app).replace("q quit", "q detach · Q stop")
     } else {
         help_line(app).to_owned()
     };
     let room = usize::from(help.width).saturating_sub(help_spans[0].width());
-    help_spans.push(Span::raw(fit_hints(&line, room).to_owned()).dark_gray());
+    help_spans.push(Span::raw(fit_hints(&line, room).to_owned()));
     frame.render_widget(Paragraph::new(Line::from(help_spans)), help);
 
     if app.help {
@@ -142,20 +140,18 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
     parts.push((
         0,
         match &app.shares {
-            SharesStatus::Scanning => Span::raw("scanning shares  ").dark_gray(),
-            SharesStatus::Ready { files, .. } => {
-                Span::raw(format!("sharing {files} files  ")).dark_gray()
-            }
+            SharesStatus::Scanning => Span::raw("scanning shares  "),
+            SharesStatus::Ready { files, .. } => Span::raw(format!("sharing {files} files  ")),
         },
     ));
     parts.push((1, Span::raw(format!("{} ", app.username))));
     parts.push((
         3,
-        if app.connected {
-            Span::raw("● online ").green()
+        Span::raw(if app.connected {
+            "● online "
         } else {
-            Span::raw("● offline ").red()
-        },
+            "● offline "
+        }),
     ));
     let room = area.width.saturating_sub(tabs_width + 1) as usize;
     let mut keep: Vec<bool> = vec![true; parts.len()];
@@ -201,7 +197,7 @@ fn render_search(frame: &mut Frame, app: &mut App, area: Rect) {
     let input_block = Block::bordered()
         .title(" Search ")
         .border_style(if editing {
-            Style::new().cyan()
+            Style::new()
         } else {
             Style::new().dark_gray()
         });
@@ -277,7 +273,7 @@ fn render_result_list(
     let block = Block::bordered()
         .title(list.title)
         .border_style(if list.focused {
-            Style::new().cyan()
+            Style::new()
         } else {
             Style::new().dark_gray()
         });
@@ -285,7 +281,7 @@ fn render_result_list(
     frame.render_widget(block, list.area);
 
     if results.rows().is_empty() {
-        frame.render_widget(Paragraph::new(list.empty).dark_gray(), inner);
+        frame.render_widget(Paragraph::new(list.empty), inner);
         return;
     }
 
@@ -367,6 +363,7 @@ impl TransferColumns {
 
     fn widths(self) -> Vec<Constraint> {
         let mut widths = vec![
+            Constraint::Fill(1),
             Constraint::Length(Self::STATUS_W as u16),
             Constraint::Length(self.bar as u16 + 6),
             Constraint::Length(Self::SPEED_W as u16),
@@ -374,7 +371,6 @@ impl TransferColumns {
         if self.user {
             widths.push(Constraint::Length(Self::USER_W as u16));
         }
-        widths.push(Constraint::Fill(1));
         widths
     }
 }
@@ -421,7 +417,7 @@ fn result_row(results: &Results, row: Row, name_width: usize) -> TableRow<'stati
                     "{indent}    {}",
                     ellipsis(file.basename(), name_width.saturating_sub(indent.len() + 4))
                 )),
-                Cell::from(quality(file)).dark_gray(),
+                Cell::from(quality(file)),
                 Cell::from(human_size(file.size)),
             ])
         }
@@ -446,9 +442,7 @@ fn render_transfers(frame: &mut Frame, app: &mut App, area: Rect) {
         (bottom_area, None)
     };
 
-    let block = Block::bordered()
-        .title(" Downloads ")
-        .border_style(Style::new().cyan());
+    let block = Block::bordered().title(" Downloads ");
     let inner = block.inner(list_area);
     frame.render_widget(block, list_area);
 
@@ -459,8 +453,7 @@ fn render_transfers(frame: &mut Frame, app: &mut App, area: Rect) {
                  folder and press d; it shows up here with its progress. Unfinished downloads \
                  continue after a restart. ? explains more.",
             )
-            .wrap(Wrap { trim: true })
-            .dark_gray(),
+            .wrap(Wrap { trim: true }),
             inner,
         );
     } else {
@@ -473,9 +466,13 @@ fn render_transfers(frame: &mut Frame, app: &mut App, area: Rect) {
             .position(|&r| r == transfers.cursor())
             .unwrap_or(0);
         let mut offset = scroll(app.transfers_offset, selected, height);
-        // Moving up onto a group's first file brings its headings along.
+        // Moving up onto a group's first row brings its headings along.
         while offset > 0
-            && !matches!(rows[offset - 1], TransferRow::Transfer(_))
+            && matches!(
+                (rows[offset - 1], rows[offset]),
+                (TransferRow::User(_), TransferRow::Folder(_))
+                    | (TransferRow::Folder(_), TransferRow::Transfer(_))
+            )
             && selected + 1 - (offset - 1) <= height
         {
             offset -= 1;
@@ -495,31 +492,24 @@ fn render_transfers(frame: &mut Frame, app: &mut App, area: Rect) {
             .map(|&row| match row {
                 TransferRow::User(i) => {
                     let t = &transfers.list[i];
-                    let mut cells = group_cells(&transfers.summary(row), None);
                     let marker = open_marker(transfers.is_open(row));
-                    cells.push(
-                        Cell::from(format!(
-                            "{marker} {}",
-                            ellipsis(&t.username, cols.name.saturating_sub(2))
-                        ))
-                        .cyan()
-                        .bold(),
-                    );
-                    TableRow::new(cells)
+                    let name = ellipsis(&t.username, cols.name.saturating_sub(2));
+                    TableRow::new(group_cells(
+                        format!("{marker} {name}"),
+                        &transfers.summary(row),
+                        None,
+                    ))
                 }
                 TransferRow::Folder(i) => {
                     let t = &transfers.list[i];
-                    let mut cells = group_cells(&transfers.summary(row), Some(cols.bar));
                     let marker = open_marker(transfers.is_open(row));
                     let name = last_components(t.folder(), 2);
-                    cells.push(
-                        Cell::from(format!(
-                            "  {marker} {}",
-                            ellipsis(&name, cols.name.saturating_sub(4))
-                        ))
-                        .bold(),
-                    );
-                    TableRow::new(cells)
+                    let name = ellipsis(&name, cols.name.saturating_sub(4));
+                    TableRow::new(group_cells(
+                        format!("  {marker} {name}"),
+                        &transfers.summary(row),
+                        Some(cols.bar),
+                    ))
                 }
                 TransferRow::Transfer(i) => {
                     let t = &transfers.list[i];
@@ -527,8 +517,8 @@ fn render_transfers(frame: &mut Frame, app: &mut App, area: Rect) {
                         ellipsis(t.basename(), cols.name)
                     } else {
                         format!(
-                            "    {}",
-                            ellipsis(t.basename(), cols.name.saturating_sub(4))
+                            "      {}",
+                            ellipsis(t.basename(), cols.name.saturating_sub(6))
                         )
                     };
                     TableRow::new(transfer_cells(t, cols, name))
@@ -559,7 +549,7 @@ fn render_transfers(frame: &mut Frame, app: &mut App, area: Rect) {
                 _ => &t.username,
             };
             vec![
-                Line::from(ellipsis_start(head, width)).dark_gray(),
+                Line::from(ellipsis_start(head, width)),
                 Line::from(ellipsis(&counts, width)),
             ]
         }
@@ -577,7 +567,7 @@ fn render_transfers(frame: &mut Frame, app: &mut App, area: Rect) {
                 DownloadState::Failed { reason } => format!("failed: {reason}"),
             };
             vec![
-                Line::from(ellipsis_start(&t.filename, width)).dark_gray(),
+                Line::from(ellipsis_start(&t.filename, width)),
                 Line::from(ellipsis(&state, width)),
             ]
         }
@@ -609,12 +599,11 @@ fn render_speed_graph(frame: &mut Frame, transfers: &Transfers, area: Rect) {
             .block(
                 Block::bordered()
                     .border_style(Style::new().dark_gray())
-                    .title(Span::raw(title).cyan()),
+                    .title(Span::raw(title).fg(Color::Reset)),
             )
             .data(shown)
             .max(peak.max(1))
-            .direction(RenderDirection::RightToLeft)
-            .style(Style::new().cyan()),
+            .direction(RenderDirection::RightToLeft),
         area,
     );
 }
@@ -625,53 +614,50 @@ fn transfer_cells(t: &Transfer, cols: TransferColumns, name: String) -> Vec<Cell
             Span::raw(match place {
                 Some(p) => format!("queued #{p}"),
                 None => "queued".to_owned(),
-            })
-            .yellow(),
+            }),
             Line::default(),
             String::new(),
         ),
         DownloadState::Transferring { received, size } => (
-            Span::raw("downloading").cyan(),
+            Span::raw("downloading"),
             progress_bar(*received, *size, cols.bar),
             speed_text(t.meter.speed),
         ),
-        DownloadState::Completed { .. } => (
-            Span::raw("done").green(),
-            finished_bar(cols.bar),
-            String::new(),
-        ),
-        DownloadState::Failed { .. } => (Span::raw("failed").red(), Line::default(), String::new()),
+        DownloadState::Completed { .. } => {
+            (Span::raw("done"), finished_bar(cols.bar), String::new())
+        }
+        DownloadState::Failed { .. } => (Span::raw("failed"), Line::default(), String::new()),
     };
-    let mut cells = vec![Cell::from(status), Cell::from(bar), Cell::from(speed)];
+    let mut cells = vec![
+        Cell::from(name),
+        Cell::from(status),
+        Cell::from(bar),
+        Cell::from(speed),
+    ];
     if cols.user {
-        cells.push(Cell::from(ellipsis(&t.username, 18)).cyan());
+        cells.push(Cell::from(ellipsis(&t.username, 18)));
     }
-    cells.push(Cell::from(name));
     cells
 }
 
-/// Status, bar and speed cells summing up a group of downloads: how many
-/// files are done, coloured by what the rest are doing. The bar counts
-/// files, as queued ones have no known size yet; `None` leaves it out.
-fn group_cells(sum: &Summary, bar: Option<usize>) -> Vec<Cell<'static>> {
-    let status = Span::raw(format!("{}/{} done", sum.done, sum.total));
-    let status = if sum.done == sum.total {
-        status.green()
-    } else if sum.running > 0 {
-        status.cyan()
-    } else if sum.done + sum.failed == sum.total {
-        status.red()
-    } else {
-        status.yellow()
-    };
+/// The heading of a group of downloads, with how many files are done. The
+/// bar counts files, as queued ones have no known size yet; `None` leaves
+/// it out. Failed files are counted in the speed cell while nothing is
+/// coming in.
+fn group_cells(name: String, sum: &Summary, bar: Option<usize>) -> Vec<Cell<'static>> {
     vec![
-        Cell::from(status),
+        Cell::from(name).bold(),
+        Cell::from(format!("{}/{} done", sum.done, sum.total)),
         Cell::from(match bar {
             None => Line::default(),
             Some(w) if sum.done == sum.total => finished_bar(w),
             Some(w) => progress_bar(sum.done, sum.total, w),
         }),
-        Cell::from(speed_text(sum.speed)),
+        Cell::from(if sum.speed > 0.0 || sum.failed == 0 {
+            speed_text(sum.speed)
+        } else {
+            format!("{} failed", sum.failed)
+        }),
     ]
 }
 
@@ -694,7 +680,7 @@ fn render_browse(frame: &mut Frame, app: &mut App, area: Rect) {
     let input_block = Block::bordered()
         .title(" Browse user ")
         .border_style(if editing {
-            Style::new().cyan()
+            Style::new()
         } else {
             Style::new().dark_gray()
         });
@@ -751,12 +737,10 @@ fn render_browse(frame: &mut Frame, app: &mut App, area: Rect) {
 
 fn render_uploads(frame: &mut Frame, app: &mut App, area: Rect) {
     let completed = app.uploads.completed;
-    let block = Block::bordered()
-        .title(format!(
-            " Uploads · {completed} completed · {} searches answered this session ",
-            app.searches_answered
-        ))
-        .border_style(Style::new().cyan());
+    let block = Block::bordered().title(format!(
+        " Uploads · {completed} completed · {} searches answered this session ",
+        app.searches_answered
+    ));
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -770,7 +754,7 @@ fn render_uploads(frame: &mut Frame, app: &mut App, area: Rect) {
                  here. Other users find your files through their searches and by browsing you."
             }
         };
-        frame.render_widget(Paragraph::new(hint).dark_gray(), inner);
+        frame.render_widget(Paragraph::new(hint), inner);
         return;
     }
 
@@ -788,16 +772,10 @@ fn render_uploads(frame: &mut Frame, app: &mut App, area: Rect) {
         .take(height)
         .map(|u| {
             let (status, bar, speed) = match &u.state {
-                UploadState::Queued => {
-                    (Span::raw("queued").yellow(), Line::default(), String::new())
-                }
-                UploadState::Starting => (
-                    Span::raw("starting").yellow(),
-                    Line::default(),
-                    String::new(),
-                ),
+                UploadState::Queued => (Span::raw("queued"), Line::default(), String::new()),
+                UploadState::Starting => (Span::raw("starting"), Line::default(), String::new()),
                 UploadState::Transferring { sent, size } => (
-                    Span::raw("uploading").cyan(),
+                    Span::raw("uploading"),
                     progress_bar(*sent, *size, cols.bar),
                     if u.meter.speed > 0.0 {
                         format!("{}/s", human_size(u.meter.speed as u64))
@@ -805,26 +783,23 @@ fn render_uploads(frame: &mut Frame, app: &mut App, area: Rect) {
                         String::new()
                     },
                 ),
-                UploadState::Completed => (
-                    Span::raw("done").green(),
-                    finished_bar(cols.bar),
-                    String::new(),
-                ),
+                UploadState::Completed => {
+                    (Span::raw("done"), finished_bar(cols.bar), String::new())
+                }
                 UploadState::Failed { reason } => (
-                    Span::raw("failed").red(),
-                    Line::from(ellipsis(reason, cols.bar + 6)).dark_gray(),
+                    Span::raw("failed"),
+                    Line::from(ellipsis(reason, cols.bar + 6)),
                     String::new(),
                 ),
             };
             let mut row = vec![
+                Cell::from(ellipsis(u.basename(), cols.name)),
                 Cell::from(status),
                 Cell::from(bar),
                 Cell::from(speed),
-                Cell::from(ellipsis(&u.username, 18)).cyan(),
-                Cell::from(ellipsis(u.basename(), cols.name)),
             ];
-            if !cols.user {
-                row.remove(3);
+            if cols.user {
+                row.push(Cell::from(ellipsis(&u.username, 18)));
             }
             TableRow::new(row)
         })
@@ -849,9 +824,9 @@ fn conversation_lines(
     let mut lines: Vec<Line> = Vec::new();
     for m in conv.messages.iter().rev() {
         let (who, style) = if m.from_me {
-            (me, Style::new().dark_gray())
+            (me, Style::new())
         } else {
-            (conv.username.as_str(), Style::new().cyan())
+            (conv.username.as_str(), Style::new().bold())
         };
         let prefix = format!("{} {who}: ", super::chat::format_time(m.timestamp));
         // Continuation lines are indented under the text, at most half
@@ -860,7 +835,7 @@ fn conversation_lines(
         let mut message: Vec<Line> = Vec::new();
         let mut parts = wrap(&m.text, width.saturating_sub(indent)).into_iter();
         if prefix.width() > indent {
-            message.push(Line::styled(ellipsis(&prefix, width), style));
+            message.push(Line::from(ellipsis(&prefix, width)).style(style));
         } else if let Some(first) = parts.next() {
             message.push(Line::from(vec![
                 Span::styled(prefix, style),
@@ -930,7 +905,7 @@ fn render_chat(frame: &mut Frame, app: &mut App, area: Rect) {
         Block::bordered()
             .title(" Conversations ")
             .border_style(if chats.input.is_none() {
-                Style::new().cyan()
+                Style::new()
             } else {
                 Style::new().dark_gray()
             });
@@ -942,7 +917,7 @@ fn render_chat(frame: &mut Frame, app: &mut App, area: Rect) {
         .map(|c| {
             let name = Cell::from(c.username.clone());
             if c.unread > 0 {
-                TableRow::new(vec![name.bold(), Cell::from(c.unread.to_string()).green()])
+                TableRow::new(vec![name.bold(), Cell::from(c.unread.to_string())])
             } else {
                 TableRow::new(vec![name, Cell::from("")])
             }
@@ -977,7 +952,6 @@ fn render_chat(frame: &mut Frame, app: &mut App, area: Rect) {
                      Messages that arrive while you are offline are delivered when you log in. \
                      ? explains more.",
                 )
-                .dark_gray()
                 .wrap(Wrap { trim: true }),
                 inner,
             );
@@ -994,7 +968,7 @@ fn render_chat(frame: &mut Frame, app: &mut App, area: Rect) {
     let block = Block::bordered()
         .title(label)
         .border_style(if chats.input.is_some() {
-            Style::new().cyan()
+            Style::new()
         } else {
             Style::new().dark_gray()
         });
@@ -1006,9 +980,7 @@ fn render_wishlist(frame: &mut Frame, app: &mut App, area: Rect) {
         Some(input) => {
             let [input_area, list_area] =
                 Layout::vertical([Constraint::Length(3), Constraint::Min(1)]).areas(area);
-            let block = Block::bordered()
-                .title(" Add to wishlist ")
-                .border_style(Style::new().cyan());
+            let block = Block::bordered().title(" Add to wishlist ");
             render_input(frame, input_area, block, input, true);
             list_area
         }
@@ -1028,7 +1000,7 @@ fn render_wishlist(frame: &mut Frame, app: &mut App, area: Rect) {
         .border_style(if w.adding.is_some() {
             Style::new().dark_gray()
         } else {
-            Style::new().cyan()
+            Style::new()
         });
     let inner = block.inner(list_area);
     frame.render_widget(block, list_area);
@@ -1041,8 +1013,7 @@ fn render_wishlist(frame: &mut Frame, app: &mut App, area: Rect) {
                  new files turn up. Press a to add a wish, or w on a search's results. \
                  ? explains more.",
             )
-            .wrap(Wrap { trim: true })
-            .dark_gray(),
+            .wrap(Wrap { trim: true }),
             inner,
         );
         return;
@@ -1053,7 +1024,7 @@ fn render_wishlist(frame: &mut Frame, app: &mut App, area: Rect) {
         .iter_mut()
         .map(|item| {
             let new = if item.new > 0 {
-                Span::raw(format!("{} new", item.new)).green().bold()
+                Span::raw(format!("{} new", item.new)).bold()
             } else {
                 Span::raw("")
             };
@@ -1076,8 +1047,8 @@ fn render_wishlist(frame: &mut Frame, app: &mut App, area: Rect) {
             TableRow::new(vec![
                 Cell::from(item.query.clone()).bold(),
                 Cell::from(new),
-                Cell::from(found).dark_gray(),
-                Cell::from(last).dark_gray(),
+                Cell::from(found),
+                Cell::from(last),
             ])
         })
         .collect();
@@ -1109,9 +1080,7 @@ fn render_buddies(frame: &mut Frame, app: &mut App, area: Rect) {
         Some(input) => {
             let [input_area, list_area] =
                 Layout::vertical([Constraint::Length(3), Constraint::Min(1)]).areas(area);
-            let block = Block::bordered()
-                .title(" Add buddy ")
-                .border_style(Style::new().cyan());
+            let block = Block::bordered().title(" Add buddy ");
             render_input(frame, input_area, block, input, true);
             list_area
         }
@@ -1128,7 +1097,7 @@ fn render_buddies(frame: &mut Frame, app: &mut App, area: Rect) {
         .border_style(if b.adding.is_some() {
             Style::new().dark_gray()
         } else {
-            Style::new().cyan()
+            Style::new()
         });
     let inner = block.inner(list_area);
     frame.render_widget(block, list_area);
@@ -1140,8 +1109,7 @@ fn render_buddies(frame: &mut Frame, app: &mut App, area: Rect) {
                  much they share. Press a to add one, or A on a search result, download or \
                  upload. ? explains more.",
             )
-            .wrap(Wrap { trim: true })
-            .dark_gray(),
+            .wrap(Wrap { trim: true }),
             inner,
         );
         return;
@@ -1159,20 +1127,18 @@ fn render_buddies(frame: &mut Frame, app: &mut App, area: Rect) {
         .skip(offset)
         .take(height)
         .map(|buddy| {
-            let name = Cell::from(buddy.username.clone()).cyan();
+            let name = Cell::from(buddy.username.clone());
             match &buddy.known {
-                None => TableRow::new(vec![Cell::from("…  checking").dark_gray(), name]),
-                Some(Known::Missing) => {
-                    TableRow::new(vec![Cell::from("✗  no such user").red(), name])
-                }
+                None => TableRow::new(vec![Cell::from("…  checking"), name]),
+                Some(Known::Missing) => TableRow::new(vec![Cell::from("✗  no such user"), name]),
                 Some(Known::Exists {
                     status,
                     stats,
                     country,
                 }) => {
                     let status = match status {
-                        OnlineStatus::Online => Span::raw("●  online").green(),
-                        OnlineStatus::Away => Span::raw("◐  away").yellow(),
+                        OnlineStatus::Online => Span::raw("●  online"),
+                        OnlineStatus::Away => Span::raw("◐  away"),
                         OnlineStatus::Offline => Span::raw("○  offline").dark_gray(),
                     };
                     let shares = format!("{} files · {} dirs", stats.files, stats.dirs);
@@ -1184,9 +1150,9 @@ fn render_buddies(frame: &mut Frame, app: &mut App, area: Rect) {
                     TableRow::new(vec![
                         Cell::from(status),
                         name,
-                        Cell::from(shares).dark_gray(),
-                        Cell::from(speed).dark_gray(),
-                        Cell::from(country.clone().unwrap_or_default()).dark_gray(),
+                        Cell::from(shares),
+                        Cell::from(speed),
+                        Cell::from(country.clone().unwrap_or_default()),
                     ])
                 }
             }
@@ -1274,9 +1240,7 @@ fn help_line(app: &App) -> &'static str {
 }
 
 fn render_settings(frame: &mut Frame, app: &mut App, area: Rect) {
-    let block = Block::bordered()
-        .title(" Settings ")
-        .border_style(Style::new().cyan());
+    let block = Block::bordered().title(" Settings ");
     let inner = block.inner(area).inner(ratatui::layout::Margin::new(1, 0));
     frame.render_widget(block, area);
 
@@ -1286,7 +1250,7 @@ fn render_settings(frame: &mut Frame, app: &mut App, area: Rect) {
     let mut cursor = None;
     let mut push_item = |lines: &mut Vec<Line>, index: usize, item: Item, text: String| {
         let selected = s.selected == index;
-        let marker = if selected { "› " } else { "  " };
+        let marker = if selected { "  › " } else { "    " };
         match editing.filter(|e| e.item == item) {
             Some(edit) => {
                 cursor = Some((
@@ -1298,16 +1262,17 @@ fn render_settings(frame: &mut Frame, app: &mut App, area: Rect) {
                     Span::raw(edit.text.text().to_owned()).reversed(),
                 ]));
             }
-            None if selected && editing.is_none() => lines.push(Line::from(vec![
-                Span::raw(marker),
-                Span::raw(text).bold().cyan(),
-            ])),
+            None if selected && editing.is_none() => {
+                lines.push(Line::from(vec![Span::raw(marker), Span::raw(text).bold()]))
+            }
             None => lines.push(Line::from(vec![Span::raw(marker), Span::raw(text)])),
         }
     };
 
     lines.push(Line::from("Download folder").bold());
-    lines.push(Line::from("  Where downloads are saved, one folder per album.").dark_gray());
+    lines.push(Line::from(
+        "  Where downloads are saved, one folder per album.",
+    ));
     push_item(
         &mut lines,
         0,
@@ -1316,9 +1281,9 @@ fn render_settings(frame: &mut Frame, app: &mut App, area: Rect) {
     );
     lines.push(Line::default());
     lines.push(Line::from("Listen port").bold());
-    lines.push(
-        Line::from("  TCP port other users connect to; forward it on your router.").dark_gray(),
-    );
+    lines.push(Line::from(
+        "  TCP port other users connect to; forward it on your router.",
+    ));
     push_item(&mut lines, 1, Item::ListenPort, s.listen_port.to_string());
     push_item(
         &mut lines,
@@ -1330,26 +1295,20 @@ fn render_settings(frame: &mut Frame, app: &mut App, area: Rect) {
         ),
     );
     lines.push(match &app.portmap {
-        PortMapStatus::Disabled => {
-            Line::from("  off – forward the port on your router by hand").dark_gray()
-        }
-        PortMapStatus::Trying => Line::from("  asking the router...").yellow(),
+        PortMapStatus::Disabled => Line::from("  off – forward the port on your router by hand"),
+        PortMapStatus::Trying => Line::from("  asking the router..."),
         PortMapStatus::Mapped(m) if m.behind_another_nat() => Line::from(format!(
             "  port {} open on the router, but the router sits behind another NAT ({}) – \
              that device may need a forward too",
             m.port,
             m.external_ip.map(|ip| ip.to_string()).unwrap_or_default()
-        ))
-        .yellow(),
+        )),
         PortMapStatus::Mapped(m) if m.already_mapped => Line::from(format!(
             "  the router already forwards port {} (manual rule)",
             m.port
-        ))
-        .green(),
-        PortMapStatus::Mapped(m) => {
-            Line::from(format!("  port {} open on the router", m.port)).green()
-        }
-        PortMapStatus::Failed(e) => Line::from(format!("  {e} – forward the port by hand")).red(),
+        )),
+        PortMapStatus::Mapped(m) => Line::from(format!("  port {} open on the router", m.port)),
+        PortMapStatus::Failed(e) => Line::from(format!("  {e} – forward the port by hand")).bold(),
     });
     lines.push(Line::default());
     lines.push(Line::from("Desktop notifications").bold());
@@ -1358,7 +1317,7 @@ fn render_settings(frame: &mut Frame, app: &mut App, area: Rect) {
         3,
         Item::Notifications,
         format!(
-            "[{}] notify about finished downloads, private messages and new wishlist results",
+            "[{}] finished downloads, private messages and new wishlist results",
             if s.notifications { "x" } else { " " }
         ),
     );
@@ -1373,14 +1332,11 @@ fn render_settings(frame: &mut Frame, app: &mut App, area: Rect) {
             if s.background { "x" } else { " " }
         ),
     );
-    lines.push(
-        Line::from(if app.background {
-            "  running in the background now: q detaches this terminal"
-        } else {
-            "  off: q quits crabseek (sharing and downloads stop until the next start)"
-        })
-        .dark_gray(),
-    );
+    lines.push(Line::from(if app.background {
+        "  running in the background now: q detaches this terminal"
+    } else {
+        "  off: q quits crabseek (sharing and downloads stop until the next start)"
+    }));
     lines.push(Line::default());
     lines.push(Line::from("Speed graph").bold());
     push_item(
@@ -1394,39 +1350,28 @@ fn render_settings(frame: &mut Frame, app: &mut App, area: Rect) {
     );
     lines.push(Line::default());
     lines.push(Line::from("Distributed network").bold());
-    lines.push(
-        Line::from(match &app.distrib {
-            DistribStatus::Searching => "  looking for a parent...".to_owned(),
-            DistribStatus::Parent { username, level } => {
-                format!("  connected through {username} (level {})", level + 1)
-            }
-            DistribStatus::BranchRoot => {
-                "  branch root: the server sends searches directly".to_owned()
-            }
-        })
-        .green(),
-    );
-    lines.push(
-        Line::from(format!(
-            "  {} searches from other users answered this session",
-            app.searches_answered
-        ))
-        .dark_gray(),
-    );
+    lines.push(Line::from(match &app.distrib {
+        DistribStatus::Searching => "  looking for a parent...".to_owned(),
+        DistribStatus::Parent { username, level } => {
+            format!("  connected through {username} (level {})", level + 1)
+        }
+        DistribStatus::BranchRoot => "  branch root: the server sends searches directly".to_owned(),
+    }));
+    lines.push(Line::from(format!(
+        "  {} searches from other users answered this session",
+        app.searches_answered
+    )));
     lines.push(Line::default());
     lines.push(Line::from("Shared folders").bold());
-    lines.push(
-        Line::from("  Music other users can search, browse and download from you.").dark_gray(),
-    );
-    lines.push(
-        Line::from(match &app.shares {
-            SharesStatus::Scanning => "  scanning...".to_owned(),
-            SharesStatus::Ready { folders, files } => {
-                format!("  sharing {files} files in {folders} folders")
-            }
-        })
-        .green(),
-    );
+    lines.push(Line::from(
+        "  Music other users can search, browse and download from you.",
+    ));
+    lines.push(Line::from(match &app.shares {
+        SharesStatus::Scanning => "  scanning...".to_owned(),
+        SharesStatus::Ready { folders, files } => {
+            format!("  sharing {files} files in {folders} folders")
+        }
+    }));
     for (i, dir) in s.shared.iter().enumerate() {
         push_item(
             &mut lines,
@@ -1443,16 +1388,13 @@ fn render_settings(frame: &mut Frame, app: &mut App, area: Rect) {
     );
     if let Some(error) = &s.error {
         lines.push(Line::default());
-        lines.push(Line::from(error.as_str()).red());
+        lines.push(Line::from(error.as_str()).bold());
     }
     lines.push(Line::default());
-    lines.push(
-        Line::from(format!(
-            "  Saved to {}",
-            config::path().map(|p| display_path(&p)).unwrap_or_default()
-        ))
-        .dark_gray(),
-    );
+    lines.push(Line::from(format!(
+        "  Saved to {}",
+        config::path().map(|p| display_path(&p)).unwrap_or_default()
+    )));
 
     if let Some((row, col)) = cursor {
         frame.set_cursor_position(Position::new(
@@ -1478,7 +1420,7 @@ fn scroll(offset: usize, selected: usize, height: usize) -> usize {
     }
 }
 
-/// A thin line bar: done part green, rest dim, then the percentage.
+/// A thin line bar: done part bright, rest dim, then the percentage.
 fn progress_bar(received: u64, size: u64, width: usize) -> Line<'static> {
     let ratio = if size == 0 {
         1.0
@@ -1487,7 +1429,7 @@ fn progress_bar(received: u64, size: u64, width: usize) -> Line<'static> {
     };
     let filled = (ratio * width as f64).round() as usize;
     Line::from(vec![
-        Span::raw("━".repeat(filled)).green(),
+        Span::raw("━".repeat(filled)),
         Span::raw("─".repeat(width - filled)).dark_gray(),
         Span::raw(format!(" {:>3.0}%", ratio * 100.0)),
     ])

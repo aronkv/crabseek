@@ -561,7 +561,7 @@ mod tests {
                         .contains("▸ Boards")
                 })
                 .unwrap();
-            // The availability cell is green; the bar must cover it too.
+            // The bar must cover the availability cell too.
             (buf[(2, y)].bg, buf[(buf.area.width - 3, y)].bg)
         };
         assert_eq!(cursor_bg(&mut app), (Color::DarkGray, Color::DarkGray));
@@ -729,6 +729,18 @@ mod tests {
         assert!(screen.contains("▸ Artist\\Album"));
         assert!(!screen.contains("02 - Other.flac"));
         assert!(screen.contains("2 files, 1 done"));
+        app.on_event(download(
+            2,
+            "alice",
+            "Music\\Artist\\Album\\02 - Other.flac",
+            DownloadState::Failed {
+                reason: "cancelled".into(),
+            },
+        ));
+        let screen = draw(&mut app);
+        println!("{screen}");
+        let folder = screen.lines().find(|l| l.contains("▸ Artist\\Album"));
+        assert!(folder.unwrap().contains("1 failed"));
 
         app.on_key(KeyEvent::from(KeyCode::Char('f')));
         assert_eq!(app.status, "downloads in queue order");
@@ -1314,22 +1326,24 @@ mod tests {
     }
 
     #[test]
-    fn errors_show_red_in_the_status_line() {
-        use ratatui::style::Color;
-        let status_fg = |app: &mut App| {
+    fn errors_show_bold_in_the_status_line() {
+        use ratatui::style::Modifier;
+        let status_bold = |app: &mut App| {
             let mut terminal = Terminal::new(TestBackend::new(110, 16)).unwrap();
             terminal.draw(|f| ui::render(f, app)).unwrap();
             // The status line sits above the help line.
             let buf = terminal.backend().buffer();
-            buf[(0, buf.area.height - 2)].fg
+            buf[(0, buf.area.height - 2)]
+                .modifier
+                .contains(Modifier::BOLD)
         };
         let mut app = app_with_results();
         app.on_key(KeyEvent::from(KeyCode::Char('d')));
-        assert_eq!(status_fg(&mut app), Color::Red);
+        assert!(status_bold(&mut app));
         // Any later status is a normal one again.
         app.on_key(KeyEvent::from(KeyCode::Char('w')));
         assert!(app.status.contains("wishlist"), "{}", app.status);
-        assert_eq!(status_fg(&mut app), Color::Yellow);
+        assert!(!status_bold(&mut app));
     }
 
     /// Alt with a digit does nothing: the digits switch tabs on their own.

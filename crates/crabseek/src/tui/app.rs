@@ -142,7 +142,7 @@ pub struct App {
     pub searches_answered: u64,
     pub settings: Settings,
     pub status: String,
-    /// The last error put in the status line. It shows in red while the
+    /// The last error put in the status line. It shows in bold while the
     /// status still says it; any later status turns it back to normal.
     pub status_error: Option<String>,
     pub connected: bool,
