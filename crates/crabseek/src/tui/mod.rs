@@ -419,7 +419,8 @@ mod tests {
         assert!(screen.contains("▾ Boards of Canada\\Geogaddi  (3)"));
         assert!(screen.contains("02 - Track.flac"));
         assert!(screen.contains("FLAC 16/44.1"));
-        assert!(screen.contains("alice"));
+        let user = screen.lines().find(|l| l.contains("▾ alice")).unwrap();
+        assert!(user.contains("free  5.0 MB/s"));
     }
 
     /// Eight numbered tabs need about 88 columns; below that the numbers
@@ -838,22 +839,22 @@ mod tests {
     #[test]
     fn digits_switch_tabs_and_every_list_moves_alike() {
         let mut app = app_with_results();
-        app.on_key(KeyEvent::from(KeyCode::Enter)); // expand: 4 rows
+        app.on_key(KeyEvent::from(KeyCode::Enter)); // expand: 5 rows
         app.on_key(KeyEvent::from(KeyCode::Char('j')));
         app.on_key(KeyEvent::from(KeyCode::Char('j')));
-        assert_eq!(app.results.selected_index(), Some(2));
-        app.on_key(KeyEvent::from(KeyCode::Char('G')));
         assert_eq!(app.results.selected_index(), Some(3));
+        app.on_key(KeyEvent::from(KeyCode::Char('G')));
+        assert_eq!(app.results.selected_index(), Some(4));
         app.on_key(KeyEvent::from(KeyCode::Char('g')));
         assert_eq!(app.results.selected_index(), Some(0));
         app.on_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
         assert_eq!(
             app.results.selected_index(),
-            Some(3),
+            Some(4),
             "half a page, clamped"
         );
         app.on_key(KeyEvent::from(KeyCode::Up));
-        assert_eq!(app.results.selected_index(), Some(2));
+        assert_eq!(app.results.selected_index(), Some(3));
 
         app.on_key(KeyEvent::from(KeyCode::Char('3')));
         assert_eq!(app.tab, Tab::Uploads);
@@ -871,7 +872,7 @@ mod tests {
         assert_eq!(app.settings.selected, 1);
         app.on_key(KeyEvent::from(KeyCode::Char('1')));
         assert_eq!(app.tab, Tab::Search);
-        assert_eq!(app.results.selected_index(), Some(2));
+        assert_eq!(app.results.selected_index(), Some(3));
     }
 
     #[test]
@@ -883,7 +884,7 @@ mod tests {
         // The offline client refuses, which shows the download was tried
         // instead of the folder being closed.
         assert_eq!(app.status, "client has shut down");
-        assert_eq!(app.results.selected_index(), Some(1));
+        assert_eq!(app.results.selected_index(), Some(2));
     }
 
     #[test]

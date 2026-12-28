@@ -28,7 +28,7 @@ keystrokes.
 
 | Capability | Highlights |
 |------------|------------|
-| **Search** | Live results grouped by folder, fastest users first, format filter (FLAC, MP3 320, ...) |
+| **Search** | Live results grouped by user and folder, fastest users first, format filter (FLAC, MP3 320, ...) |
 | **Downloads** | One key for a file or a whole folder, resume, retry, queue positions |
 | **Social** | Browse shares, buddies, private messages, wishlist |
 | **Sharing** | Shares `~/Music`, fair upload slots, distributed search network |

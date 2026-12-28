@@ -238,7 +238,6 @@ fn render_search(frame: &mut Frame, app: &mut App, area: Rect) {
             title,
             focused: !editing,
             empty,
-            show_user: true,
         },
     );
 }
@@ -266,9 +265,6 @@ struct ResultList<'a> {
     title: String,
     focused: bool,
     empty: &'a str,
-    /// Search results show who has each folder; a browsed user's own
-    /// listing does not need it.
-    show_user: bool,
 }
 
 fn render_result_list(
@@ -296,30 +292,30 @@ fn render_result_list(
     let height = inner.height as usize;
     *page_size = height;
     let selected = results.selected_index().unwrap_or(0);
+    let rows = results.rows();
     *offset = scroll(*offset, selected, height);
-    let visible: Vec<Row> = results
-        .rows()
-        .iter()
-        .skip(*offset)
-        .take(height)
-        .copied()
-        .collect();
-    let cols = ResultColumns::fit(inner.width, list.show_user);
+    // Moving up onto a group's first row brings its headings along.
+    while *offset > 0
+        && matches!(
+            (rows[*offset - 1], rows[*offset]),
+            (Row::User(_), Row::Folder(_)) | (Row::Folder(_), Row::File(..))
+        )
+        && selected + 1 - (*offset - 1) <= height
+    {
+        *offset -= 1;
+    }
+    let visible: Vec<Row> = rows.iter().skip(*offset).take(height).copied().collect();
+    // Each column after the first is preceded by one space.
+    let name_width = usize::from(inner.width.saturating_sub(QUALITY_W + 1 + SIZE_W + 1));
     let rows: Vec<TableRow> = visible
         .into_iter()
-        .map(|row| result_row(results, row, list.show_user, cols))
+        .map(|row| result_row(results, row, name_width))
         .collect();
-    let mut widths = vec![
+    let widths = [
         Constraint::Fill(1),
         Constraint::Length(QUALITY_W),
         Constraint::Length(SIZE_W),
     ];
-    if cols.user {
-        widths.push(Constraint::Length(USER_W));
-    }
-    if cols.availability {
-        widths.push(Constraint::Length(AVAILABILITY_W));
-    }
     let table = Table::new(rows, widths).row_highlight_style(if list.focused {
         SELECTED
     } else {
@@ -331,40 +327,8 @@ fn render_result_list(
 
 const QUALITY_W: u16 = 22;
 const SIZE_W: u16 = 9;
-const USER_W: u16 = 18;
-const AVAILABILITY_W: u16 = 20;
 /// Narrower than this, the name loses to the optional columns.
 const NAME_MIN: u16 = 32;
-
-/// The result list's name width and which optional columns fit. On a
-/// narrow terminal availability goes first, then the user.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct ResultColumns {
-    name: u16,
-    user: bool,
-    availability: bool,
-}
-
-impl ResultColumns {
-    fn fit(width: u16, show_user: bool) -> Self {
-        // Each column after the first is preceded by one space.
-        let base = QUALITY_W + 1 + SIZE_W + 1;
-        let user = base + USER_W + 1;
-        let all = user + AVAILABILITY_W + 1;
-        let (taken, user, availability) = if show_user && width >= all + NAME_MIN {
-            (all, true, true)
-        } else if show_user && width >= user + NAME_MIN {
-            (user, true, false)
-        } else {
-            (base, false, false)
-        };
-        Self {
-            name: width.saturating_sub(taken),
-            user,
-            availability,
-        }
-    }
-}
 
 /// Columns of the Downloads and Uploads lists. On a narrow terminal the
 /// user goes first, then the bar shrinks, so the file name keeps
@@ -415,50 +379,47 @@ impl TransferColumns {
     }
 }
 
-fn result_row(
-    results: &Results,
-    row: Row,
-    show_user: bool,
-    cols: ResultColumns,
-) -> TableRow<'static> {
-    let name_width = usize::from(cols.name);
+fn result_row(results: &Results, row: Row, name_width: usize) -> TableRow<'static> {
+    // Search results sit under their user's heading.
+    let indent = if results.one_user { "" } else { "  " };
     match row {
+        Row::User(id) => {
+            let f = results.folder(id);
+            let marker = open_marker(results.is_user_open(id));
+            TableRow::new(vec![
+                Cell::from(format!(
+                    "{marker} {}",
+                    ellipsis(&f.username, name_width.saturating_sub(2))
+                ))
+                .bold(),
+                Cell::from(if f.slot_free {
+                    format!("free  {}/s", human_size(f.avg_speed.into()))
+                } else {
+                    format!("queue {}", f.queue_length)
+                }),
+            ])
+        }
         Row::Folder(id) => {
             let filter = results.filter();
             let f = results.folder(id);
-            let marker = if results.is_expanded(id) {
-                "▾"
-            } else {
-                "▸"
-            };
+            let marker = open_marker(results.is_expanded(id));
             // Browsing one user's tree, more of the path is useful.
-            let name = last_components(&f.path, if show_user { 2 } else { 4 });
+            let name = last_components(&f.path, if results.one_user { 4 } else { 2 });
             // The file count stays visible; the name gives way.
             let count = format!("  ({})", f.visible_count(filter));
-            let room = name_width.saturating_sub(2 + count.width());
-            let mut cells = vec![
-                Cell::from(format!("{marker} {}{count}", ellipsis(&name, room))).bold(),
+            let room = name_width.saturating_sub(indent.len() + 2 + count.width());
+            TableRow::new(vec![
+                Cell::from(format!("{indent}{marker} {}{count}", ellipsis(&name, room))).bold(),
                 Cell::from(f.quality(filter)),
                 Cell::from(human_size(f.total_size(filter))),
-            ];
-            if cols.user {
-                cells.push(Cell::from(ellipsis(&f.username, USER_W.into())).cyan());
-            }
-            if cols.availability {
-                cells.push(Cell::from(if f.slot_free {
-                    Span::raw(format!("free  {}/s", human_size(f.avg_speed.into()))).green()
-                } else {
-                    Span::raw(format!("queue {}", f.queue_length)).yellow()
-                }));
-            }
-            TableRow::new(cells)
+            ])
         }
         Row::File(id, i) => {
             let file = &results.folder(id).files[i];
             TableRow::new(vec![
                 Cell::from(format!(
-                    "    {}",
-                    ellipsis(file.basename(), name_width.saturating_sub(4))
+                    "{indent}    {}",
+                    ellipsis(file.basename(), name_width.saturating_sub(indent.len() + 4))
                 )),
                 Cell::from(quality(file)).dark_gray(),
                 Cell::from(human_size(file.size)),
@@ -784,7 +745,6 @@ fn render_browse(frame: &mut Frame, app: &mut App, area: Rect) {
             title,
             focused: !editing,
             empty: &empty,
-            show_user: false,
         },
     );
 }
@@ -1720,21 +1680,5 @@ mod tests {
         let at_80 = TransferColumns::fit(78);
         assert_eq!((at_80.bar, at_80.user), (10, false));
         assert!(at_80.name >= usize::from(NAME_MIN), "{at_80:?}");
-    }
-
-    #[test]
-    fn narrow_result_lists_drop_columns_before_the_name() {
-        let wide = ResultColumns::fit(108, true);
-        assert!(wide.user && wide.availability);
-        assert_eq!(wide.name, 108 - 73);
-        // 80 columns minus the borders.
-        let at_80 = ResultColumns::fit(78, true);
-        assert!(!at_80.user && !at_80.availability);
-        assert!(at_80.name >= NAME_MIN, "{at_80:?}");
-        let at_100 = ResultColumns::fit(98, true);
-        assert!(at_100.user && !at_100.availability);
-        assert!(at_100.name >= NAME_MIN, "{at_100:?}");
-        // A browse listing has no user columns to drop.
-        assert_eq!(ResultColumns::fit(78, false).name, 78 - 33);
     }
 }

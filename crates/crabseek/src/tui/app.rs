@@ -522,7 +522,7 @@ impl App {
                     && !b.loaded
                 {
                     b.loaded = true;
-                    self.browse_results = Results::with_filter(self.browse_results.filter());
+                    self.browse_results = Results::one_user(self.browse_results.filter());
                     self.browse_results
                         .add(share_list_as_response(username, list));
                 }
@@ -1028,7 +1028,7 @@ impl App {
         self.tab = Tab::Browse;
         self.browse_focus = Focus::List;
         self.browse_input.set(username.clone());
-        self.browse_results = Results::with_filter(self.browse_results.filter());
+        self.browse_results = Results::one_user(self.browse_results.filter());
         self.browse_offset = 0;
         self.browse = Some(ActiveBrowse {
             username: username.clone(),

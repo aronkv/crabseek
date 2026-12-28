@@ -1,6 +1,6 @@
-//! Search results as a folder tree: one row per folder, files shown when
-//! the folder is expanded. The cursor follows its row when results get
-//! re-sorted as new ones arrive.
+//! Search results as a tree: users, their folders, and the files of
+//! expanded folders. The cursor follows its row when results get re-sorted
+//! as new ones arrive.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -13,6 +13,8 @@ pub type FolderId = usize;
 #[derive(Clone)]
 pub struct Folder {
     pub username: String,
+    /// The user's first folder to arrive, which stands for the user.
+    user: FolderId,
     pub path: String,
     pub files: Vec<SearchFile>,
     pub slot_free: bool,
@@ -188,6 +190,8 @@ fn display_order(a: &Folder, b: &Folder) -> std::cmp::Ordering {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
+    /// Heads a user's folders, by [`Folder::user`].
+    User(FolderId),
     Folder(FolderId),
     File(FolderId, usize),
 }
@@ -203,6 +207,9 @@ pub struct Results {
     /// Display order of folder ids.
     order: Vec<FolderId>,
     expanded: HashSet<FolderId>,
+    closed_users: HashSet<FolderId>,
+    /// One user's own listing, which needs no user headings.
+    pub one_user: bool,
     rows: Vec<Row>,
     rows_dirty: bool,
     selected: Option<Row>,
@@ -212,6 +219,8 @@ pub struct Results {
     /// Files listed under the current filter, kept up to date as folders
     /// arrive and recounted when the filter changes.
     shown_files: usize,
+    /// Folders passing the current filter, counted along with `rows`.
+    shown_folders: usize,
 }
 
 impl Results {
@@ -224,12 +233,38 @@ impl Results {
         }
     }
 
+    /// Like [`Self::with_filter`], for browsing one user.
+    pub fn one_user(filter: FormatFilter) -> Self {
+        Self {
+            one_user: true,
+            ..Self::with_filter(filter)
+        }
+    }
+
     pub fn add(&mut self, resp: SearchResponse) {
         if resp.files.is_empty() {
             return;
         }
-        if !self.by_user.contains_key(&resp.username) {
+        let known: Vec<FolderId> = self
+            .by_user
+            .get(&resp.username)
+            .map(|folders| folders.values().copied().collect())
+            .unwrap_or_default();
+        let mut user = known.first().map(|&id| self.folders[id].user);
+        if known.is_empty() {
             self.users += 1;
+        } else {
+            // The latest numbers go to all of the user's folders, or they
+            // would sort apart.
+            for id in known {
+                let folder = &mut self.folders[id];
+                folder.slot_free = resp.slot_free;
+                folder.avg_speed = resp.avg_speed;
+                folder.queue_length = resp.queue_length;
+            }
+            let folders = &self.folders;
+            self.order
+                .sort_by(|&a, &b| display_order(&folders[a], &folders[b]));
         }
         let mut by_folder: BTreeMap<String, Vec<SearchFile>> = BTreeMap::new();
         for f in resp.files {
@@ -242,15 +277,17 @@ impl Results {
                 continue;
             }
             files.sort_by(|a, b| a.filename.cmp(&b.filename));
+            let id = self.folders.len();
+            let user = *user.get_or_insert(id);
             self.folders.push(Folder {
                 username: resp.username.clone(),
+                user,
                 path,
                 files,
                 slot_free: resp.slot_free,
                 avg_speed: resp.avg_speed,
                 queue_length: resp.queue_length,
             });
-            let id = self.folders.len() - 1;
             self.by_user
                 .entry(resp.username.clone())
                 .or_default()
@@ -342,22 +379,34 @@ impl Results {
 
     /// Folders shown under the current filter.
     pub fn visible_folders(&mut self) -> usize {
-        self.rows()
-            .iter()
-            .filter(|r| matches!(r, Row::Folder(_)))
-            .count()
+        self.rows();
+        self.shown_folders
     }
 
     pub fn is_expanded(&self, id: FolderId) -> bool {
         self.expanded.contains(&id)
     }
 
+    pub fn is_user_open(&self, user: FolderId) -> bool {
+        !self.closed_users.contains(&user)
+    }
+
     pub fn rows(&mut self) -> &[Row] {
         if self.rows_dirty {
             self.rows.clear();
+            self.shown_folders = 0;
+            let mut prev_user = None;
             for &id in &self.order {
                 let folder = &self.folders[id];
                 if !folder.passes(self.filter) {
+                    continue;
+                }
+                self.shown_folders += 1;
+                if !self.one_user && prev_user != Some(folder.user) {
+                    self.rows.push(Row::User(folder.user));
+                    prev_user = Some(folder.user);
+                }
+                if self.closed_users.contains(&folder.user) {
                     continue;
                 }
                 self.rows.push(Row::Folder(id));
@@ -380,17 +429,24 @@ impl Results {
 
     /// Where the cursor goes when the filter hid its row: the folder of a
     /// hidden file, else the next shown folder below, else the one above.
+    /// Without a cursor, the first shown folder.
+    /// A closed user's folder gives way to its heading.
     fn nearest_visible(&self) -> Option<Row> {
-        let Some(Row::Folder(id) | Row::File(id, _)) = self.selected else {
-            return self.rows.first().copied();
+        let pos = match self.selected {
+            Some(Row::User(id) | Row::Folder(id) | Row::File(id, _)) => {
+                self.order.iter().position(|&o| o == id)?
+            }
+            None => 0,
         };
-        let pos = self.order.iter().position(|&o| o == id)?;
         let shown = |&&o: &&FolderId| self.folders[o].passes(self.filter);
         self.order[pos..]
             .iter()
             .find(shown)
             .or_else(|| self.order[..pos].iter().rev().find(shown))
-            .map(|&o| Row::Folder(o))
+            .map(|&o| match self.folders[o].user {
+                user if self.closed_users.contains(&user) => Row::User(user),
+                _ => Row::Folder(o),
+            })
     }
 
     #[cfg(test)]
@@ -418,54 +474,78 @@ impl Results {
         matches!(self.selected, Some(Row::File(..)))
     }
 
-    /// Expands a collapsed folder or collapses an expanded one; on a file,
-    /// collapses its folder.
+    /// Expands a collapsed user or folder or collapses an expanded one; on
+    /// a file, collapses its folder.
     pub fn toggle(&mut self) {
         match self.selected {
-            Some(Row::Folder(id)) if self.expanded.contains(&id) => self.collapse(),
-            Some(Row::Folder(id)) => {
-                self.expanded.insert(id);
-                self.rows_dirty = true;
-            }
-            Some(Row::File(..)) => self.collapse(),
-            None => {}
+            Some(Row::User(user)) if !self.is_user_open(user) => self.expand(),
+            Some(Row::Folder(id)) if !self.is_expanded(id) => self.expand(),
+            _ => self.collapse(),
         }
     }
 
     pub fn expand(&mut self) {
-        if let Some(Row::Folder(id)) = self.selected {
-            self.expanded.insert(id);
-            self.rows_dirty = true;
-        }
+        match self.selected {
+            Some(Row::User(user)) => self.closed_users.remove(&user),
+            Some(Row::Folder(id)) => self.expanded.insert(id),
+            _ => return,
+        };
+        self.rows_dirty = true;
     }
 
+    /// Closes the folder of the file under the cursor, the folder itself,
+    /// or once it is closed, its user.
     pub fn collapse(&mut self) {
-        let id = match self.selected {
-            Some(Row::Folder(id) | Row::File(id, _)) => id,
+        self.selected = match self.selected {
+            Some(Row::File(id, _)) => {
+                self.expanded.remove(&id);
+                Some(Row::Folder(id))
+            }
+            Some(Row::Folder(id)) if self.expanded.remove(&id) || self.one_user => {
+                Some(Row::Folder(id))
+            }
+            Some(Row::Folder(id)) => {
+                let user = self.folders[id].user;
+                self.closed_users.insert(user);
+                Some(Row::User(user))
+            }
+            Some(Row::User(user)) => {
+                self.closed_users.insert(user);
+                Some(Row::User(user))
+            }
             None => return,
         };
-        self.expanded.remove(&id);
-        self.selected = Some(Row::Folder(id));
         self.rows_dirty = true;
     }
 
     /// `(username, remote path)` of the files under the cursor: the file
-    /// itself, or every file of a folder that passes the filter.
+    /// itself, or every file of a folder or user that passes the filter.
     pub fn selection_files(&self) -> Vec<(String, String)> {
         match self.selected {
             Some(Row::File(id, i)) => {
                 let f = &self.folders[id];
                 vec![(f.username.clone(), f.files[i].filename.clone())]
             }
-            Some(Row::Folder(id)) => {
-                let f = &self.folders[id];
-                f.visible_files(self.filter)
-                    .into_iter()
-                    .map(|i| (f.username.clone(), f.files[i].filename.clone()))
-                    .collect()
-            }
+            Some(Row::Folder(id)) => self.folder_files(id),
+            Some(Row::User(user)) => self
+                .order
+                .iter()
+                .filter(|&&id| {
+                    let f = &self.folders[id];
+                    f.user == user && f.passes(self.filter)
+                })
+                .flat_map(|&id| self.folder_files(id))
+                .collect(),
             None => Vec::new(),
         }
+    }
+
+    fn folder_files(&self, id: FolderId) -> Vec<(String, String)> {
+        let f = &self.folders[id];
+        f.visible_files(self.filter)
+            .into_iter()
+            .map(|i| (f.username.clone(), f.files[i].filename.clone()))
+            .collect()
     }
 }
 
@@ -499,7 +579,7 @@ mod tests {
         rows.iter()
             .filter_map(|row| match row {
                 Row::Folder(id) => Some(r.folder(*id).username.clone()),
-                Row::File(..) => None,
+                Row::User(_) | Row::File(..) => None,
             })
             .collect()
     }
@@ -552,7 +632,7 @@ mod tests {
         assert_eq!(r.users, 1);
         assert_eq!(r.file_count(), 3);
         assert_eq!(r.shown_file_count(), 3);
-        assert_eq!(r.rows().len(), 4);
+        assert_eq!(r.rows().len(), 5);
         assert_eq!(
             r.selection_files()[0].1,
             "a\\2.mp3",
@@ -567,12 +647,69 @@ mod tests {
         let first = r.selected();
         r.add(response("fast", true, 500, vec![file("b\\1.mp3", vec![])]));
         assert_eq!(r.selected(), first);
-        assert_eq!(r.selected_index(), Some(1));
+        assert_eq!(r.selected_index(), Some(3));
+    }
+
+    #[test]
+    fn users_head_their_folders() {
+        let mut r = Results::default();
+        r.add(response(
+            "u",
+            true,
+            5,
+            vec![file("b\\1.flac", vec![]), file("c\\1.mp3", vec![])],
+        ));
+        r.add(response("v", true, 3, vec![file("x\\1.flac", vec![])]));
+        // u answers again with a new folder and is now slower than v.
+        r.add(response("u", true, 1, vec![file("a\\1.flac", vec![])]));
+        assert_eq!(
+            r.rows(),
+            [
+                Row::User(2),
+                Row::Folder(2),
+                Row::User(0),
+                Row::Folder(3),
+                Row::Folder(0),
+                Row::Folder(1),
+            ]
+        );
+        assert_eq!(r.folder(0).avg_speed, 1);
+
+        // The cursor is on b, which is closed already, so its user closes.
+        r.collapse();
+        assert_eq!(r.selected(), Some(Row::User(0)));
+        assert_eq!(r.rows().len(), 3);
+        assert_eq!(r.selection_files().len(), 3);
+        r.set_filter(FormatFilter::Flac);
+        assert_eq!(r.visible_folders(), 3);
+        assert_eq!(r.selection_files().len(), 2);
+        r.toggle();
+        assert_eq!(r.rows().len(), 5);
+    }
+
+    #[test]
+    fn cursor_returns_to_a_folder_after_an_empty_filter() {
+        let mut r = Results::default();
+        r.add(response(
+            "u",
+            true,
+            1,
+            vec![file("a\\1.mp3", vec![]), file("b\\1.mp3", vec![])],
+        ));
+        r.set_filter(FormatFilter::M4a);
+        assert_eq!(r.selected(), None);
+        r.set_filter(FormatFilter::All);
+        assert_eq!(r.selected(), Some(Row::Folder(0)));
+
+        r.collapse();
+        r.set_filter(FormatFilter::M4a);
+        r.set_filter(FormatFilter::All);
+        assert_eq!(r.selected(), Some(Row::User(0)));
     }
 
     #[test]
     fn expand_navigate_collapse() {
-        let mut r = Results::default();
+        let mut r = Results::one_user(FormatFilter::All);
         r.add(response(
             "u",
             true,
@@ -650,7 +787,7 @@ mod tests {
 
         r.set_filter(FormatFilter::M4a);
         assert_eq!(r.visible_folders(), 1);
-        assert_eq!(r.selected_index(), Some(0));
+        assert_eq!(r.selected_index(), Some(1));
 
         r.set_filter(FormatFilter::Mp3);
         assert_eq!(r.visible_folders(), 2);
@@ -682,7 +819,7 @@ mod tests {
 
     #[test]
     fn cursor_stays_near_when_its_folder_is_filtered_out() {
-        let mut r = Results::default();
+        let mut r = Results::one_user(FormatFilter::All);
         r.add(response(
             "u",
             true,
@@ -723,7 +860,7 @@ mod tests {
 
     #[test]
     fn folders_sort_case_insensitively() {
-        let mut r = Results::default();
+        let mut r = Results::one_user(FormatFilter::All);
         r.add(response(
             "u",
             true,
@@ -740,7 +877,7 @@ mod tests {
             .iter()
             .map(|row| match row {
                 Row::Folder(id) => r.folder(*id).path.clone(),
-                Row::File(..) => unreachable!(),
+                Row::User(_) | Row::File(..) => unreachable!(),
             })
             .collect();
         assert_eq!(paths, ["abba", "Metallica", "Zebra"]);

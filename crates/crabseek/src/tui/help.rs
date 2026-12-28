@@ -22,7 +22,7 @@ fn page(tab: Tab) -> Page {
             title: "Search",
             about: &[
                 "Searches the whole Soulseek network. Results stream in for as long as other \
-                 users answer, grouped into one row per folder. Users with a free upload slot \
+                 users answer, grouped by user and folder. Users with a free upload slot \
                  and a fast connection come first.",
                 "The quality column shows kbps for every file (~ means estimated from size and \
                  length), plus sample rate and bit depth for lossless files.",
@@ -32,9 +32,15 @@ fn page(tab: Tab) -> Page {
                     "s or /",
                     "type a search (Enter runs it, ↑ / ↓ earlier searches, Esc back to the list)",
                 ),
-                ("Enter", "open or close a folder; on a file, download it"),
-                ("Space, l / h", "open or close / open / close a folder"),
-                ("d", "download the file, or the whole folder"),
+                (
+                    "Enter",
+                    "open or close a user or folder; on a file, download it",
+                ),
+                ("Space, l / h", "open or close / open / close"),
+                (
+                    "d",
+                    "download the file, the whole folder, or all the user's folders listed",
+                ),
                 (
                     "f / F",
                     "next / previous format filter: FLAC, lossless, MP3 320, MP3, M4A",
